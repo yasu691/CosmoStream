@@ -55,7 +55,6 @@ class HotkeyStub:
             # Alt+M のホットキー設定
             hotkeys = {
                 '<ctrl>+<alt>+m': self._on_alt_m_pressed,
-                '<ctrl>+<alt>+M': self._on_alt_m_pressed,  # 大文字小文字両対応
             }
             
             self._listener = keyboard.GlobalHotKeys(hotkeys)
@@ -92,22 +91,21 @@ class HotkeyStub:
         logger.log_branch("alt_m_pressed", "Alt+M キー押下検出")
         
         try:
-            # 録音のトグル制御
-            is_now_recording = self.audio_recorder.toggle_recording()
-            
-            if is_now_recording:
-                logger.log_branch("recording_started", "録音開始（Alt+M経由）")
+            if not self.audio_recorder.is_recording:
+                # -------------- 録音開始 --------------
+                self.audio_recorder.start_recording()
+                logger.log_branch("recording_started", "録音開始（Ctrl+Alt+M経由）")
                 if self.on_start_callback:
                     self.on_start_callback()
-                print("[ホットキー] 録音開始しました (Alt+M で停止)")
-                
+                print("[ホットキー] 録音開始しました (Ctrl+Alt+M で停止)")
             else:
-                logger.log_branch("recording_stopped", "録音停止（Alt+M経由）")
+                # -------------- 録音停止 --------------
+                audio_data = self.audio_recorder.stop_recording()
+                logger.log_branch("recording_stopped", "録音停止（Ctrl+Alt+M経由）")
                 if self.on_stop_callback:
-                    # 録音データを取得してコールバック実行
-                    # 注：実際の音声データはAudioRecorderが管理
-                    self.on_stop_callback(None)
-                print("[ホットキー] 録音停止しました")
+                    self.on_stop_callback(audio_data)
+                size = 0 if audio_data is None else len(audio_data)
+                print(f"[ホットキー] 録音停止しました  samples={size}")
                 
         except Exception as e:
             logger.log_error("alt_m_handler", "Alt+Mハンドラーでエラー", e)
@@ -145,8 +143,30 @@ def create_test_session() -> HotkeyStub:
         bar = "█" * bar_length + "░" * (20 - bar_length)
         print(f"\r[音声レベル] {bar} {level:.3f}", end="", flush=True)
     
+    from .transcriber import create_default_transcriber
+    from .clipboard_writer import quick_paste
+
+    transcriber_instance = create_default_transcriber()
+
     def on_recording_complete(audio_data):
-        print(f"\n[録音完了] 音声データサイズ: {len(audio_data) if audio_data is not None else 0} samples")
+        size = 0 if audio_data is None else len(audio_data)
+        print(f"\n[録音完了] 音声データサイズ: {size} samples")
+
+        if audio_data is None or size == 0:
+            print("⚠️  録音データが空のため貼付をスキップ")
+            return
+
+        # 音声→テキスト変換
+        result = transcriber_instance.transcribe_audio(audio_data, 16000)
+        text = result.text.strip()
+        if not text:
+            print("⚠️  テキストが取得できませんでした")
+            return
+
+        # クリップボード貼付
+        pasted = quick_paste(text)
+        status = "成功" if pasted else "失敗"
+        print(f"[貼付]{status}: 『{text}』")
     
     audio_recorder.set_callbacks(on_level=on_level_change)
     
